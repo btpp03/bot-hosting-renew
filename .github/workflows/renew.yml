@@ -1,0 +1,68 @@
+name: bot-hosting-renew
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '1 = ignore the renewal window (test only; expects RENEW_TOO_EARLY)'
+        default: '0'
+  schedule:
+    # 备用腿（GA 原生 schedule 常不 fire，主腿是 cron-job.org dispatch）
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bot-hosting-renew
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb python3-tk > /dev/null
+          pip install --quiet requests seleniumbase
+          seleniumbase install chromedriver || true
+
+      - name: Setup residential proxy (sing-box + subscription)
+        env:
+          SUBS_URL: ${{ secrets.SUBS_URL }}
+        run: |
+          python setup_proxy.py
+          curl -sL -o sb.tar.gz "https://github.com/SagerNet/sing-box/releases/download/v1.14.1/sing-box-1.14.1-linux-amd64.tar.gz"
+          tar -xzf sb.tar.gz
+          SB=$(find . -maxdepth 2 -name sing-box -type f | head -1)
+          chmod +x "$SB"
+          nohup "$SB" run -c sb.json > sb.log 2>&1 &
+          sleep 5
+          for p in $(seq 10801 10810); do
+            ip=$(curl -s --max-time 8 --proxy socks5h://127.0.0.1:$p https://api.ipify.org || true)
+            if [ -n "$ip" ]; then
+              echo "exit 127.0.0.1:$p -> $ip"
+              echo "PROXY=socks5://127.0.0.1:$p" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          grep -q '^PROXY=' "$GITHUB_ENV" || echo "WARN: no working exit, will run direct"
+
+      - name: Renew
+        env:
+          GH_EMAIL: ${{ secrets.GH_EMAIL }}
+          GH_PASSWORD: ${{ secrets.GH_PASSWORD }}
+          GH_TOTP: ${{ secrets.GH_TOTP }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          FORCE: ${{ inputs.force || '0' }}
+        run: xvfb-run -a python renew.py
