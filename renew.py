@@ -79,6 +79,11 @@ def gh_session():
         raise SystemExit("GH_PASSWORD / GH_TOTP env missing")
     s = requests.Session()
     s.headers.update({"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
+    proxy = os.environ.get("PROXY", "").strip()
+    if proxy:
+        # 走和 Turnstile 同一个住宅出口：GA runner 的 Azure IP 会被判 RENEW_AUTOMATED
+        s.proxies.update({"http": proxy, "https": proxy})
+        log("session via proxy:", proxy)
 
     r = s.get("https://github.com/login", timeout=25)
     tok = find_token(r.text)
