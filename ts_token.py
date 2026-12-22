@@ -28,8 +28,8 @@ import os as _os
 CHROME = None
 for _c in (_os.environ.get("TS_CHROME"),
            "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable",
-           "/usr/bin/chromium", "/usr/bin/chromium-browser",
-           "/root/.hermes/installs/76f6e7e5145b5f39/environments/dc70c70e5a134af8a530a4dbb189fb8b/venv/lib/python3.14/site-packages/seleniumbase/drivers/chrome-linux-arm64/chrome"):
+           "/root/.hermes/installs/76f6e7e5145b5f39/environments/dc70c70e5a134af8a530a4dbb189fb8b/venv/lib/python3.14/site-packages/seleniumbase/drivers/chrome-linux-arm64/chrome",
+           "/usr/bin/chromium", "/usr/bin/chromium-browser"):
     if _c and _os.path.exists(_c):
         CHROME = _c
         break
