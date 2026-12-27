@@ -90,31 +90,30 @@ def _pierce_click(d, attempts=3):
     不依赖 CDP DOM tree（nodeId 会因页面重渲染而失效）。
     """
     FIND_IFRAME_JS = """
-    function findTsIframe(root, depth) {
-        if (!root || depth > 12) return null;
+    function findInShadow(root, depth) {
+        if (!root || depth > 20) return null;
         try {
-            var els = root.querySelectorAll ? root.querySelectorAll('iframe') : [];
+            // check direct children for iframes
+            var els = root.querySelectorAll ? Array.from(root.querySelectorAll('iframe')) : [];
             for (var i = 0; i < els.length; i++) {
-                var src = (els[i].src || '').toLowerCase();
+                var src = (els[i].getAttribute('src') || '').toLowerCase();
                 if (src.indexOf('challenges.cloudflare.com') >= 0 || src.indexOf('turnstile') >= 0) {
                     var r = els[i].getBoundingClientRect();
                     if (r.width >= 5 && r.height >= 5) return els[i];
                 }
             }
-        } catch(e) {}
-        try {
-            var kids = root.querySelectorAll ? root.querySelectorAll('*') : [];
+            // check children's shadowRoots
+            var kids = root.querySelectorAll ? Array.from(root.querySelectorAll('*')) : [];
             for (var j = 0; j < kids.length; j++) {
-                var sr = kids[j].shadowRoot;
-                if (sr) {
-                    var found = findTsIframe(sr, depth + 1);
+                if (kids[j].shadowRoot) {
+                    var found = findInShadow(kids[j].shadowRoot, depth + 1);
                     if (found) return found;
                 }
             }
         } catch(e) {}
         return null;
     }
-    var el = findTsIframe(document, 0);
+    var el = findInShadow(document, 0);
     if (!el) return null;
     var b = el.getBoundingClientRect();
     return {x: b.x, y: b.y, w: b.width, h: b.height};
