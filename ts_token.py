@@ -90,32 +90,19 @@ def _pierce_click(d, attempts=3):
     不依赖 CDP DOM tree（nodeId 会因页面重渲染而失效）。
     """
     FIND_IFRAME_JS = """
-    function findInShadow(root, depth) {
-        if (!root || depth > 20) return null;
-        try {
-            // check direct children for iframes
-            var els = root.querySelectorAll ? Array.from(root.querySelectorAll('iframe')) : [];
-            for (var i = 0; i < els.length; i++) {
-                var src = (els[i].getAttribute('src') || '').toLowerCase();
-                if (src.indexOf('challenges.cloudflare.com') >= 0 || src.indexOf('turnstile') >= 0) {
-                    var r = els[i].getBoundingClientRect();
-                    if (r.width >= 5 && r.height >= 5) return els[i];
-                }
-            }
-            // check children's shadowRoots
-            var kids = root.querySelectorAll ? Array.from(root.querySelectorAll('*')) : [];
-            for (var j = 0; j < kids.length; j++) {
-                if (kids[j].shadowRoot) {
-                    var found = findInShadow(kids[j].shadowRoot, depth + 1);
-                    if (found) return found;
-                }
-            }
-        } catch(e) {}
-        return null;
+    // 自渲染的 widget 把 iframe 挂在 #hermes-ts 里（light DOM）；
+    // 也兜底找 challenges.cloudflare.com iframe（站点自带 widget 的情况）
+    var el = document.querySelector('#hermes-ts iframe');
+    if (!el) {
+        var ifr = document.querySelectorAll('iframe');
+        for (var i = 0; i < ifr.length; i++) {
+            var s2 = (ifr[i].getAttribute('src') || '').toLowerCase();
+            if (s2.indexOf('challenges.cloudflare.com') >= 0 || s2.indexOf('turnstile') >= 0) { el = ifr[i]; break; }
+        }
     }
-    var el = findInShadow(document, 0);
     if (!el) return null;
     var b = el.getBoundingClientRect();
+    if (b.width < 5 || b.height < 5) return null;
     return {x: b.x, y: b.y, w: b.width, h: b.height};
     """
     for _ in range(attempts):
