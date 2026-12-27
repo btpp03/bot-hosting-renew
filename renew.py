@@ -171,15 +171,21 @@ def main():
         return 0
 
     proxy = os.environ.get("PROXY", "").strip() or None
+    extra = [x.strip() for x in os.environ.get("PROXY_LIST", "").split(",") if x.strip()]
+    cands = ([proxy] + [x for x in extra if x != proxy]) if proxy else (extra or [None])
     kinds = []
-    for i in range(3):
-        kind, detail = renew_attempt(s, proxy)
-        kinds.append(kind)
-        if kind in ("ok", "too_early"):
+    for cand in cands:
+        if cand:
+            s.proxies.update({"http": cand, "https": cand})
+        for i in range(3):
+            kind, detail = renew_attempt(s, cand)
+            kinds.append(kind)
+            if kind in ("ok", "too_early", "automated"):
+                break
+            time.sleep(2)
+        if kinds and kinds[-1] in ("ok", "too_early", "automated"):
             break
-        if kind == "automated":
-            break
-        time.sleep(2)
+        log("exit %s failed (%s) -> next exit" % (cand, kinds[-1]))
 
     if "ok" in kinds:
         b2 = billing(s)

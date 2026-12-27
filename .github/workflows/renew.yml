@@ -47,15 +47,24 @@ jobs:
           chmod +x "$SB"
           nohup "$SB" run -c sb.json > sb.log 2>&1 &
           sleep 5
+          RES=""; ANY=""
           for p in $(seq 10801 10810); do
             ip=$(curl -s --max-time 8 --proxy socks5h://127.0.0.1:$p https://api.ipify.org || true)
             if [ -n "$ip" ]; then
-              echo "exit 127.0.0.1:$p -> $ip"
-              echo "PROXY=socks5://127.0.0.1:$p" >> "$GITHUB_ENV"
-              break
+              flag=$(curl -s --max-time 8 "http://ip-api.com/json/$ip?fields=hosting" || true)
+              echo "exit 127.0.0.1:$p -> $ip $flag"
+              if echo "$flag" | grep -q '"hosting":false'; then RES="$RES socks5://127.0.0.1:$p"; else ANY="$ANY socks5://127.0.0.1:$p"; fi
             fi
           done
-          grep -q '^PROXY=' "$GITHUB_ENV" || echo "WARN: no working exit, will run direct"
+          ALL=$(echo $RES $ANY)
+          if [ -n "$ALL" ]; then
+            FIRST=$(echo $ALL | awk '{print $1}')
+            echo "PROXY=$FIRST" >> "$GITHUB_ENV"
+            echo "PROXY_LIST=$(echo $ALL | tr ' ' ',')" >> "$GITHUB_ENV"
+            echo "chosen PROXY=$FIRST | residential-first list: $ALL"
+          else
+            echo "WARN: no working exit, will run direct"
+          fi
 
       - name: Renew
         env:
