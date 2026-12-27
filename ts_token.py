@@ -83,53 +83,66 @@ return 1;
 
 
 def _pierce_click(d, attempts=3):
-    """在 closed shadow root 里找到挑战 iframe，用真鼠标事件点一下。"""
+    """在 closed shadow root 里找到挑战 iframe，用真鼠标事件点一下。
+
+    用 Runtime.evaluate + 递归遍历 document + shadowRoots 查找可见的
+    Turnstile iframe，拿 bounding rect 后发 CDP 真实鼠标事件。
+    不依赖 CDP DOM tree（nodeId 会因页面重渲染而失效）。
+    """
+    FIND_IFRAME_JS = """
+    function findTsIframe(root, depth) {
+        if (!root || depth > 12) return null;
+        try {
+            var els = root.querySelectorAll ? root.querySelectorAll('iframe') : [];
+            for (var i = 0; i < els.length; i++) {
+                var src = (els[i].src || '').toLowerCase();
+                if (src.indexOf('challenges.cloudflare.com') >= 0 || src.indexOf('turnstile') >= 0) {
+                    var r = els[i].getBoundingClientRect();
+                    if (r.width >= 5 && r.height >= 5) return els[i];
+                }
+            }
+        } catch(e) {}
+        try {
+            var kids = root.querySelectorAll ? root.querySelectorAll('*') : [];
+            for (var j = 0; j < kids.length; j++) {
+                var sr = kids[j].shadowRoot;
+                if (sr) {
+                    var found = findTsIframe(sr, depth + 1);
+                    if (found) return found;
+                }
+            }
+        } catch(e) {}
+        return null;
+    }
+    var el = findTsIframe(document, 0);
+    if (!el) return null;
+    var b = el.getBoundingClientRect();
+    return {x: b.x, y: b.y, w: b.width, h: b.height};
+    """
     for _ in range(attempts):
-        d.execute_cdp_cmd("DOM.enable", {})
-        root = d.execute_cdp_cmd("DOM.getDocument", {"depth": -1, "pierce": True})
-        hits = []
-
-        def walk(node):
-            attrs = node.get("attributes") or []
-            amap = {attrs[i]: attrs[i + 1] for i in range(0, len(attrs) - 1, 2)}
-            src = amap.get("src", "")
-            if node.get("nodeName") == "IFRAME" and (
-                "challenges.cloudflare.com" in src or src.startswith("blob:")
-            ):
-                hits.append(node.get("nodeId"))
-            for child in node.get("children") or []:
-                walk(child)
-            for sr in node.get("shadowRoots") or []:
-                walk(sr)
-
-        walk(root.get("root", {}))
-        clicked = False
-        for node_id in hits:
-            try:
-                oid = d.execute_cdp_cmd("DOM.resolveNode", {"nodeId": node_id})["object"]["objectId"]
-                rect = json.loads(d.execute_cdp_cmd("Runtime.callFunctionOn", {
-                    "objectId": oid,
-                    "functionDeclaration": "function(){var b=this.getBoundingClientRect();"
-                                           "return JSON.stringify({x:b.x,y:b.y,w:b.width,h:b.height});}",
-                    "returnByValue": True})["result"]["value"])
-                if rect["w"] < 5 or rect["h"] < 5:
-                    continue          # 隐藏的挑战框，点了也没用
-                x, y = rect["x"] + 30, rect["y"] + rect["h"] / 2
-                for ev in ("mouseMoved", "mousePressed", "mouseReleased"):
-                    params = {"type": ev, "x": int(x), "y": int(y)}
-                    if ev != "mouseMoved":
-                        params.update({"button": "left", "clickCount": 1})
-                    d.execute_cdp_cmd("Input.dispatchMouseEvent", params)
-                    time.sleep(0.2)
-                clicked = True
-            except Exception as exc:
-                print(f"  [warn] click failed: {exc}", file=sys.stderr)
-        if clicked:
+        try:
+            rect = d.execute_script(FIND_IFRAME_JS)
+            if not rect:
+                print("  [warn] 找不到可见的 Turnstile iframe，稍后再试", file=sys.stderr)
+                time.sleep(2)
+                continue
+            x = int(rect["x"] + 30)
+            y = int(rect["y"] + rect["h"] / 2)
+            print(f"  [info] CDP 点击 ({x},{y})", file=sys.stderr)
+            for ev in ("mouseMoved", "mousePressed", "mouseReleased"):
+                params = {"type": ev, "x": x, "y": y}
+                if ev != "mouseMoved":
+                    params.update({"button": "left", "clickCount": 1})
+                d.execute_cdp_cmd("Input.dispatchMouseEvent", params)
+                time.sleep(0.2)
+            # 等待 token
             for _ in range(15):
                 tok = d.execute_script(TOKEN_JS) or ""
                 if tok:
                     return tok
                 time.sleep(1)
+        except Exception as exc:
+            print(f"  [warn] click failed: {exc}", file=sys.stderr)
         time.sleep(2)
     return ""
 
